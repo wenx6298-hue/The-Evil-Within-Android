@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.S text eol=lf
+*.inc text eol=lf
+*.frag text eol=lf
+LICENSE text eol=lf
