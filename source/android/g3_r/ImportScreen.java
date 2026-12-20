@@ -73,7 +73,7 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
     }
     private File libDir() { return new File(a.getFilesDir(),"runtime"); }
     private File lib() { return new File(libDir(),LIB); }
-    boolean hasLibrary() { return !standalone() || (lib().isFile() && lib().length()==LIB_BYTES); }
+    boolean hasLibrary() { return !standalone() || MobileAot.present(a) || (lib().isFile() && lib().length()==LIB_BYTES); }
     private String stamp(GameImport.Item item, File file) { return item.sha + ":" + file.lastModified(); }
     public boolean matches(GameImport.Item item, File file) {
         return file.lastModified()>0 && stamp(item,file).equals(receipts.getString(item.path,""));
@@ -90,7 +90,7 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
     String summary() {
         if (catalog==null) return t("文件清单读取失败","Cannot read file catalog");
         return status(catalog.status(game())) + (standalone() ?
-            (hasLibrary() ? t("  ·  已导入运行库","  ·  Runtime present") : t("  ·  需运行库","  ·  Runtime needed")) : "");
+            (hasLibrary() ? t("  ·  已有运行库","  ·  Runtime present") : auto() ? t("  ·  首次自动编译","  ·  Builds locally") : t("  ·  需运行库","  ·  Runtime needed")) : "");
     }
     private String dlc(GameImport.Status s) {
         StringBuilder b = new StringBuilder();
@@ -118,7 +118,7 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
         guide.setOrientation(LinearLayout.VERTICAL);
         guide.setPadding(dp(24),dp(6),dp(24),dp(6));
         TextView steps=new TextView(a);
-        steps.setText(text);
+        steps.setText(text+(needsBuild()?"\n\n"+buildNote():""));
         steps.setTextColor(0xfff0e8e0);
         steps.setTextSize(14);
         steps.setLineSpacing(dp(3),1);
@@ -160,23 +160,110 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
                 catch (Exception e) { info("Android",t("文件选择器不可用","No file picker")); }
             }).show();
     }
-    void start(Runnable onReady) {
-        if (!standalone()) { onReady.run(); return; }
-        if (!hasLibrary()) { selectLibrary(); return; }
-        if (catalog==null || !catalog.status(game()).baseReady()) { select(); return; }
-        begin();
-        run(()->{
-            GameImport runtime=runtimeCatalog();
-            GameImport.Plan plan=runtime.plan(libDir().getCanonicalFile(),1,Collections.emptyMap(),noCache,this);
-            if (!plan.missing.isEmpty() || lib().canWrite()) throw new IOException(t(
-                "运行库校验失败，请重新导入。","Runtime verification failed. Import the library again."));
-            a.runOnUiThread(()->{ finish(); if (active() && !stopped) onReady.run(); });
+    private volatile File readyRuntime;
+
+    private boolean auto() {
+        return standalone() && new File(a.getApplicationInfo().nativeLibraryDir,"libbuilder.so").canExecute();
+    }
+    private boolean needsBuild() {
+        return auto() && !hasLibrary();
+    }
+    String startText() {
+        if(!standalone()) return t("开始游戏","START GAME");
+        if(catalog==null || !catalog.status(game()).baseReady())return t("导入 GOG 游戏","IMPORT GOG GAME");
+        if(hasLibrary())return t("开始游戏","START GAME");
+        return auto()? t("生成运行库并启动","BUILD & PLAY") : t("导入本地运行库","IMPORT LOCAL RUNTIME");
+    }
+    private String buildNote() {
+        return t("首次导入完成后，会用本机的 EvilWithin.exe 离线生成 ARM64 运行库。额外预留 1.5 GiB，可能耗时数十分钟或更久。请连接电源，保持前台并注意散热。已编译的部分可以续用。",
+                 "The first import builds an ARM64 runtime offline from your EvilWithin.exe. Reserve 1.5 GiB extra. This may take tens of minutes or longer. Keep the app open, plugged in and ventilated. Completed units can be reused.");
+    }
+    private void buildRuntime() throws Exception {
+        File image=new File(game(),"EvilWithin.exe");
+        final long began=SystemClock.elapsedRealtime();
+        readyRuntime=MobileAot.build(a,image,new MobileAot.Watch(){
+            public void check() throws IOException {cancelled();}
+            public void show(String phase,int n,int total) {
+                a.runOnUiThread(()->{
+                    if(dialog==null || stopped)return;
+                    dialog.setTitle(t("首次准备 · 本机编译","First run · Local build"));
+                    String task;
+                    switch(phase){
+                        case "CHECK":task=t("核对 GOG 主程序","Checking GOG executable");break;
+                        case "DISCOVER":task=t("读取程序入口","Reading entry points");break;
+                        case "CFG":task=t("分析代码分支","Analyzing branches");break;
+                        case "EH":task=t("生成异常处理表","Building exception tables");break;
+                        case "COMPILE":task=t("编译 ARM64 代码","Compiling ARM64 code");break;
+                        case "LINK":task=t("链接并校验运行库","Linking and verifying runtime");break;
+                        case "COOL":task=t("设备较热，降温后自动继续","Waiting for device to cool");break;
+                        default:task=t("准备离线工具","Preparing offline tools");
+                    }
+                    long sec=(SystemClock.elapsedRealtime()-began)/1000L;
+                    message.setText(task+(total>0?"  "+n+" / "+total:"")+
+                        "\n"+String.format(Locale.ROOT,"%d:%02d",sec/60,sec%60)+t("  ·  请保持前台，取消后保留已完成的部分",
+                        "  ·  Keep open. Cancel to pause after completed units."));
+                    bar.setIndeterminate(total==0);
+                    if(total>0)bar.setProgress((int)(1000L*n/total));
+                });
+            }
         });
     }
-    void loadLibrary() {
-        if (standalone()) System.load(lib().getAbsolutePath());
-        else System.loadLibrary("tew1_game");
+    private void promptBuild(Runnable onReady) {
+        prompt().setTitle(t("生成 ARM64 运行库","Build ARM64 runtime"))
+            .setMessage(buildNote())
+            .setNegativeButton(t("取消","Cancel"),null)
+            .setPositiveButton(t("开始编译","Build"),(d,w)->{
+                begin();
+                run(()->{
+                    buildRuntime();
+                    a.runOnUiThread(()->{
+                        finish();
+                        if(active() && !stopped)onReady.run();
+                    });
+                });
+            }).show();
     }
+    private void validatedStart(Runnable onReady) {
+        if(!standalone()){onReady.run();return;}
+        if(catalog==null || !catalog.status(game()).baseReady()){select();return;}
+        if(!hasLibrary()){
+            if(auto())promptBuild(onReady);else selectLibrary();
+            return;
+        }
+        begin();
+        run(()->{
+            readyRuntime=null;
+            if(MobileAot.present(a)) {
+                try { readyRuntime=MobileAot.verified(a); }
+                catch(IOException corrupt){
+                    if(auto()){
+                        a.runOnUiThread(()->{finish();if(active() && !stopped)promptBuild(onReady);});
+                        return;
+                    }
+                    throw corrupt;
+                }
+            }else{
+                GameImport.Plan plan=runtimeCatalog().plan(libDir().getCanonicalFile(),1,Collections.emptyMap(),noCache,this);
+                if(!plan.missing.isEmpty() || lib().canWrite()){
+                    if(auto()){
+                        a.runOnUiThread(()->{finish();if(active() && !stopped)promptBuild(onReady);});
+                        return;
+                    }
+                    throw new IOException(t("本地运行库校验失败。","Runtime verification failed."));
+                }
+                readyRuntime=lib();
+            }
+            a.runOnUiThread(()->{finish();if(active() && !stopped)onReady.run();});
+        });
+    }
+    void start(Runnable onReady){validatedStart(onReady);}
+    void loadLibrary(){
+        if(!standalone()){System.loadLibrary("tew1_game");return;}
+        File ready=readyRuntime;
+        if(ready==null) throw new UnsatisfiedLinkError("Runtime not verified");
+        System.load(ready.getAbsolutePath());
+    }
+
     private GameImport runtimeCatalog() throws IOException {
         String row="1\t"+LIB_BYTES+"\t"+LIB_SHA+"\t"+LIB+"\n";
         return new GameImport(new ByteArrayInputStream(row.getBytes(StandardCharsets.UTF_8)));
@@ -245,7 +332,7 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
                     finish();
                     info(stopped ? t("已停止","Stopped") : t("未完成","Not completed"),
                          (stopped ? "" : String.valueOf(ex.getMessage())+"\n\n")+
-                         t("已完成的文件会保留，重选目录即可继续。","Finished files are kept. Re-select the source to resume."));
+                         t("已完成的文件会保留。可重新选择目录，已导入本体可在主页继续编译。","Completed files are kept. Re-select the source or resume compilation on the home screen."));
                 });
             }
         },"TEW1-Import").start();
@@ -347,8 +434,12 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
             if (!plan.missing.isEmpty()) throw new IOException(t("缺少文件或大小不符，共 "+plan.missing.size()+" 项。请核对所选版本和目录。\n",
                     "Missing or wrong size: "+plan.missing.size()+". Check edition and folder.\n")+examples(plan.missing));
             long free=(runtime?a.getFilesDir():a.getExternalFilesDir(null)).getUsableSpace();
-            if (!plan.fits(free)) throw new IOException(t("可用空间不足。需 ","Insufficient storage. Need ")+
-                    GameImport.gib(plan.peak+268435456L)+t("，可用 ",", available ")+GameImport.gib(free));
+            final boolean compileAfter=!runtime && (mask==GameImport.BASE || mask==GameImport.ALL) && needsBuild();
+            final long reserve=compileAfter?MobileAot.RESERVE:0;
+            if(compileAfter && a.getFilesDir().getUsableSpace()<reserve)
+                throw new IOException(t("本机编译需预留 1.5 GiB 内部空间。","Reserve 1.5 GiB of internal storage for local compilation."));
+            if (!plan.fits(free-reserve)) throw new IOException(t("可用空间不足。需 ","Insufficient storage. Need ")+
+                    GameImport.gib(plan.peak+268435456L+reserve)+t("，可用 ",", available ")+GameImport.gib(free));
             final int choice=mask;
             a.runOnUiThread(()->{
                 finish();
@@ -359,7 +450,8 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
                 String detail=t("将复制 "+plan.pending.size()+" 个文件，已核验 "+plan.skipped+" 个。",
                         "Copy "+plan.pending.size()+" files, skip "+plan.skipped+" verified.")+
                         "\n"+t("复制量 ","Transfer ")+GameImport.gib(plan.bytes)+t("  ·  可用 ","  ·  Free ")+GameImport.gib(free);
-                if (plan.pending.isEmpty()) {
+                if (compileAfter) detail+="\n\n"+buildNote();
+                if (plan.pending.isEmpty() && !compileAfter) {
                     if (runtime && !lib().setReadOnly()) info(title,t("无法设为只读","Cannot mark as read-only"));
                     else info(title,detail);
                     return;
@@ -371,11 +463,16 @@ final class ImportScreen implements GameImport.Progress, GameImport.Verified {
                             begin();
                             run(()->{
                                 GameImport.copy(root,plan,runtime ? noCache : this,this);
+                                if (compileAfter) {
+                                    cancelled();
+                                    if(!catalog.status(game()).baseReady()) throw new IOException("Incomplete game folder");
+                                    buildRuntime();
+                                }
                                 if (runtime && !lib().setReadOnly()) throw new IOException("Cannot mark runtime read-only");
                                 a.runOnUiThread(()->{
                                     finish();
                                     info(t("已完成","Completed"),runtime ? t("运行库校验通过","Runtime verified") :
-                                            summary()+dlc(catalog.status(game())));
+                                            (compileAfter?t("已在本机生成运行库，可点「开始游戏」。\n","Runtime built. Tap Start Game.\n"):"")+summary()+dlc(catalog.status(game())));
                                 });
                             });
                         }).show();

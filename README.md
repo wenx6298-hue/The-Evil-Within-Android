@@ -1,44 +1,63 @@
 # The Evil Within · Android ARM64
 
-**《恶灵附身》GOG PC 版的非官方 Android 移植项目**　|　`0.1.0-dev.16`　|　© yiyuan0729
+《恶灵附身》GOG PC 版的非官方 Android 移植项目　·　**dev.17 预发布版**　·　© yiyuan0729
 
-[独立启动器发行页](https://github.com/wenx6298-hue/The-Evil-Within-Android/releases) · [游戏导入指南](docs/IMPORT.md) · [源码构建](docs/BUILD.md) · [许可](LICENSE)
+**[下载独立启动器 APK（79.44 MiB）](https://github.com/wenx6298-hue/The-Evil-Within-Android/releases/download/v0.1.0-dev.17/TEW-Launcher-0.1.0-dev.17-aot.apk)**　·　[版本说明与校验文件](https://github.com/wenx6298-hue/The-Evil-Within-Android/releases/tag/v0.1.0-dev.17)　·　[目录示例与导入步骤](docs/IMPORT.md)　·　[源码构建](docs/BUILD.md)
 
-本仓库提供静态重编译工具、Android 启动器、Win64 运行时适配层和 DXVK 渲染器改动。想研究图形或输入的开发者可以直接从[本地构建与检查](docs/BUILD.md)开始，这些组件的测试无需游戏文件。
+dev.17 的独立启动器可以在手机上生成 ARM64 运行库。准备好**自己合法取得、版本匹配的 GOG 游戏安装目录**，安装 APK 并导入即可。手机上无需另外安装编译器、Termux 或下载 `libtew1_game.so`。发行包不含游戏本体、DLC 或已生成的游戏运行库。
 
-**下载前请注意**　独立启动器可导入并校验 GOG 文件。运行游戏还需要自己在本地生成的、与 dev.15/16 匹配的 ARM64 运行库 `libtew1_game.so`。发行包不含该库和游戏本体。公开脚本尚不能独立生成这份运行库。仅导入 PC 文件无法启动游戏。
+> [!IMPORTANT]
+> **首次需要在手机上离线编译约半小时。** iQOO Z9 Turbo 实测 **32 分 23 秒**，另计游戏文件的传输、复制与校验时间。不同机型和温度下可能更久。编译时请保持启动器在前台、供电稳定并注意散热。生成成功后，同一版本通常只需编译一次。
 
-> Unofficial Android ARM64 port of the GOG PC version of *The Evil Within*. The standalone APK imports and verifies game data. Playing requires your own compatible ARM64 runtime, which is neither bundled nor reproducible with the current public tools alone. [Import guide](docs/IMPORT.md) · [Build & verification](docs/BUILD.md)
+## 从安装到启动
 
-## dev.16 游戏导入
+1. 使用 Android 10 或更高版本的 ARM64 设备。运行库面向 Armv8.2-A、RCpc 和 LSE，图形需要 Vulkan。设备兼容性仍在验证。
+2. 在电脑上完成 GOG 版安装。把包含 `EvilWithin.exe`、`base/` 和 `virtualtextures/` 的完整根目录放在手机可读取的存储上。保留原始文件名与层级。
+3. 打开启动器，点 **导入游戏 · 40G / 59G**，选版本，授权访问上述根目录。核对复制量与可用空间后点 **确认导入**。
+4. 等待复制和校验完成。没有兼容运行库时，启动器会自动进入 **首次准备 · 本机编译**。看到生成成功提示后点 **开始游戏**。
 
-| 选择 | 内容 | 实测大小 |
-| --- | --- | ---: |
-| 仅本体 · 40G | 186 个文件 | 39.10 GiB |
-| 本体 + 3 DLC · 59G | 本体与 The Assignment、The Consequence、The Executioner | 58.33 GiB |
+| 导入选项 | 文件数 | 新增游戏数据 | 建议手机可用空间¹ |
+| --- | ---: | ---: | ---: |
+| 仅本体 · 40G | 186 | 39.10 GiB | ≥ 42 GiB |
+| 本体 + 3 DLC · 59G | 274 | 58.33 GiB | ≥ 61 GiB |
+| 已有本体，补齐 3 个 DLC | 88 | 19.23 GiB | ≥ 22 GiB |
 
-在 **导入游戏** 中选择版本和 GOG 安装根目录。启动器先核对清单和可用空间，再逐个复制与校验。已有本体时只需补 88 个文件。中断后重选原目录可保留已完成的文件。
+¹ 以已安装启动器、已放好源目录为起点。源目录如果也放在手机内，还会单独占用一份空间。三个 DLC 分别是 *The Assignment*、*The Consequence* 和 *The Executioner*。
 
-## 目前的实机进展
+**从 dev.16 独立启动器升级**　可直接覆盖安装，保留应用数据。已经导入本体的玩家可点 **生成运行库并启动**，已有兼容运行库时直接点 **开始游戏**。其他包名的开发版使用各自的数据目录。请保留原应用和存档。
 
-dev.16 在电脑端使用完整 GOG 安装测试了本体导入、补齐三个 DLC 和重复导入。独立启动器在 iQOO Z9 Turbo 验证了界面、文件选择和运行库导入。dev.15 本地可玩版曾在此设备使用系统 Adreno 驱动进入第一章，针对 1280×720、引擎限帧 30 FPS 的测试覆盖了静止画面和转动镜头。完整数据的手机端导入、全章节和三个 DLC 的游玩仍需验证。
+[查看完整导入教程](docs/IMPORT.md) · [导入或编译中断怎么办](docs/IMPORT.md#resume) · [检查游戏版本与常见错误](docs/IMPORT.md#help)
 
-- 启动器支持中英文、游戏目录导入、触控布局和手柄输入。
-- 渲染器将 D3D11 调用接到 DXVK 2.6.2，在 Android 的 Vulkan 表面上显示画面。
-- **帧生成（实验型）**可选关闭、30、45 或 60。真实帧和生成帧共用输出变换，修复了已复现的明暗交替。快速转动时仍可能有重影。[查看测量方法与对比结果](docs/FRAME_GENERATION.md)
+## 本版验证范围
+
+| 检查 | 结果 |
+| --- | --- |
+| 桌面导入 | 用真实 GOG 文件完成本体导入、补齐三个 DLC、重复导入与校验。 |
+| 手机编译 | iQOO Z9 Turbo，Android 16，系统 Adreno 735 驱动。独立测试包完成 585 个编译单元，生成运行库并通过 JNI 调用。 |
+| 手机启动 | 使用手机生成的运行库和 43 个启动测试文件，在 1280×720、限帧 30 FPS 下进入游戏主菜单并正常退出。 |
+| 尚未验证 | 签名发布包在手机上从 40G / 59G 整目录导入到启动的完整流程、跨设备兼容性、各章节与 DLC 游玩。 |
+
+实机测试使用与发布包相同的编译工具包。43 个文件仅用于开发测试，玩家请按上表准备完整本体或完整版。
+
+**帧生成（实验型）** 可选关闭、30、45 或 60。已修复复现过的明暗交替，快速转动时仍可能有重影。[测量方法与对比结果](docs/FRAME_GENERATION.md)
+
+## English quick start
+
+Install the [dev.17 standalone launcher](https://github.com/wenx6298-hue/The-Evil-Within-Android/releases/tag/v0.1.0-dev.17) and import your own supported GOG installation. **The first offline build takes about half an hour on the phone** (32 min 23 s on the test device), plus file transfer and verification. Keep the app open and allow for cooling. No separate game runtime is needed. The test build reached the main menu. Full mobile import and campaign/DLC gameplay remain unverified. [Import guide in English](docs/IMPORT.md#english)
 
 ## 源码导航
 
 | 模块 | 从这里开始 |
 | --- | --- |
 | Android 界面、输入、资源导入和 JNI | [source/android/g3_r](source/android/g3_r) |
+| 手机离线编译和运行库校验 | [source/mobile_aot](source/mobile_aot) · [MobileAot.java](source/android/g3_r/MobileAot.java) |
 | PE 检查和静态重编译 | [audit_gog_pe.py](source/tools/audit_gog_pe.py) · [recomp_driver.py](source/static/recomp_driver.py) |
 | 内存、回调、异常处理、文件、音频和视频 | [source/runtime](source/runtime) · [win64](source/runtime/win64) |
 | D3D11 接口生成和调用转接 | [source/gfx/d3d11_bridge](source/gfx/d3d11_bridge) |
 | Android 窗口适配、Vulkan 交换链和插帧 | [dxvk_android](source/gfx/dxvk_android) · [dxvk_v262](source/gfx/dxvk_v262) |
 | 可独立使用的检查与构建工具 | [tools](tools) · [tests](tests) |
 
-游戏 CPU 代码在电脑端离线转换为 C，再由 NDK 编译为 ARM64。手机端按已生成的入口表分派调用。遇到未知目标时会记录 `RECOMP_MISS`，便于复现和补充覆盖。
+手机从本地 GOG 主程序分析入口、生成 C 代码，再编译和链接为 ARM64 运行库。游戏启动前会校验本地运行库。公开构建脚本复用 dev.17 APK 中固定版本的工具和宿主目标文件，详见[构建范围与依赖](docs/BUILD.md)。
 
 ## 反馈问题
 

@@ -1,4 +1,5 @@
-"""Build the standalone ARM64 importer. Only the Vulkan helper may enter lib/."""
+"""Build the standalone ARM64 importer. Use the pinned offline compiler from dev.17."""
+from io import BytesIO
 import argparse
 import hashlib
 import os
@@ -6,11 +7,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from zipfile import ZipFile, ZipInfo, ZIP_STORED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_renderer import PORT, stage_host, check
+from build_renderer import stage_host, check
 
 
 def run(*args):
@@ -42,7 +43,7 @@ def package(android, tmp, entries, output, key, alias, password_env):
     with ZipFile(raw, "a") as arc:
         for name, data in entries.items():
             item = ZipInfo(name, (2000, 1, 1, 0, 0, 0))
-            item.compress_type = ZIP_STORED
+            item.compress_type = ZIP_DEFLATED
             arc.writestr(item, data)
     run(tools / "zipalign.exe", "-P", "16", "4", raw, aligned)
     if key:
@@ -63,32 +64,81 @@ def package(android, tmp, entries, output, key, alias, password_env):
     print(output, "SHA-256", hashlib.sha256(output.read_bytes()).hexdigest())
 
 
-def launcher(tmp, output, key, alias):
+APK_SHA = "3c5fc3545a8a6a669f5e961a2610bd8409f3a4cc0b55d55a0b09788afaf4e72c"
+KIT_SHA = "5a43d29740ed115dafc219369a3f731dea797116289fbbe7aeee3780c32391ba"
+MOBILE = ROOT / "source/mobile_aot"
+DECODER = ROOT / "third_party/libbink2"
+SCRIPTS = ("mobile", "mobile_pe", "fh3", "r_catalog", "r_emit", "r_host", "recomp_driver")
+
+
+def compiler(data, tmp, rebuild_decoder):
+    """Only replace named source modules and, optionally, decoder objects."""
+    check(hashlib.sha256(data).hexdigest() == KIT_SHA, "Wrong compiler bundle")
+    changes = {}
+    with ZipFile(BytesIO(data)) as src:
+        for name in SCRIPTS:
+            path = "py/" + name + ".py"
+            script = (MOBILE / (name + ".py")).read_bytes().replace(b"\r\n", b"\n")
+            compile(script, path, "exec")
+            if src.read(path).replace(b"\r\n", b"\n").rstrip(b"\n") != script.rstrip(b"\n"):
+                changes[path] = script
+        if rebuild_decoder:
+            # Keep libbink2 in separate objects. LLD links them on the phone.
+            clang = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe"
+            flags = (DECODER / "android-flags.txt").read_text(encoding="utf8").splitlines()
+            objects = [n for n in src.namelist() if n.startswith("link/bink2") and n.endswith(".c.o")]
+            check(len(objects) == 11, "Unexpected libbink2 layout")
+            for entry in objects:
+                obj = tmp / Path(entry).name
+                source = DECODER / "src" / obj.stem
+                run(clang, *flags, "-I", DECODER / "src", "-c", source, "-o", obj)
+                if obj.read_bytes() != src.read(entry):
+                    changes[entry] = obj.read_bytes()
+        if not changes:
+            return data
+        print("Repacking compiler with", sorted(changes))
+        buf = BytesIO()
+        with ZipFile(buf, "w") as dst:
+            for entry in src.infolist():
+                name = entry.filename
+                raw = changes[name] if name in changes else src.read(entry)
+                dst.writestr(entry, raw, compress_type=ZIP_DEFLATED, compresslevel=3)
+        return buf.getvalue()
+
+
+def launcher(tmp, output, args):
     android = stage_host(tmp, tmp / "generated").ANDROID
     manifest = (android / "AndroidManifest.xml").read_text(encoding="utf8")
-    check('package="com.tew1.recomp.launcher"' in manifest and 'android:debuggable="false"' in manifest,
-          "Need standalone manifest")
-    llvm = Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/windows-x86_64/bin"
-    hook = tmp / "libtew1_vkhook.so"
-    run(llvm / "clang.exe", "--target=aarch64-linux-android29", "-O2", "-fPIC", "-shared",
-        "-mno-outline-atomics", "-Wl,-z,max-page-size=16384,-soname,libtew1_vkhook.so",
-        "-Wl,--version-script=" + str(PORT / "vk_hook.map"), PORT / "vk_hook.c",
-        "-llog", "-ldl", "-o", tmp / "hook.so")
-    run(llvm / "llvm-strip.exe", "--strip-all", tmp / "hook.so", "-o", hook)
-    entries = {"lib/arm64-v8a/libtew1_vkhook.so": hook.read_bytes(),
-               "assets/LICENSE": (ROOT / "LICENSE").read_bytes(),
-               "assets/THIRD_PARTY_NOTICES.md": (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()}
-    entries.update({"assets/LICENSES/" + p.name: p.read_bytes() for p in sorted((ROOT / "LICENSES").glob("*.txt"))})
-    package(android, tmp, entries, output, key, alias, "TEW1_SIGNING_PASSWORD")
-    with ZipFile(output) as apk:
-        check([n for n in apk.namelist() if n.startswith("lib/")] == ["lib/arm64-v8a/libtew1_vkhook.so"],
-              "Unexpected native code")
-        check(not any(n.lower().endswith((".exe", ".dll", ".pages", ".bk2", ".streamed", ".tangoresource"))
-                      for n in apk.namelist()), "Unexpected game files")
+    check('package="com.tew1.recomp.launcher"' in manifest and 'android:debuggable="false"' in manifest
+          and 'android:extractNativeLibs="true"' in manifest, "Need dev.17 standalone manifest")
+    # No classes, manifest, resources, import catalog or signatures from the bootstrap APK.
+    blob = args.dev17_apk.read_bytes()
+    check(hashlib.sha256(blob).hexdigest() == APK_SHA, "Use the original dev.17 release APK")
+    with ZipFile(BytesIO(blob)) as src:
+        entries = {name: src.read(name) for name in src.namelist()
+                   if name.startswith(("assets/LICENSES/", "lib/arm64-v8a/"))}
+        kit = compiler(src.read("assets/compiler.zip"), tmp, args.rebuild_decoder)
+    digest = hashlib.sha256(kit).hexdigest()
+    java = android / "MobileAot.java"
+    code = java.read_text(encoding="utf8")
+    check(code.count(KIT_SHA) == 1, "Review MobileAot compiler key")
+    java.write_text(code.replace(KIT_SHA, digest), encoding="utf8", newline="\n")
+    entries["assets/compiler.zip"] = kit
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        entries["assets/" + name] = (ROOT / name).read_bytes()
+    if args.native_dir:
+        for key in entries:
+            if key.startswith("lib/arm64-v8a/") and not key.endswith("/libtew1_vkhook.so"):
+                entries[key] = (args.native_dir / Path(key).name).read_bytes()
+    print("Compiler SHA-256", digest)
+    package(android, tmp, entries, output, args.keystore, args.alias, "TEW1_SIGNING_PASSWORD")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dev17-apk", required=True, type=Path, help="Original signed dev.17 standalone APK")
+    p.add_argument("--rebuild-decoder", action="store_true", help="Rebuild the LGPL decoder using NDK r30")
+    p.add_argument("--native-dir", type=Path, help="Optional output directory from compile_native.py")
     p.add_argument("--keystore", type=Path, help="Optional local signing keystore. Default is unsigned.")
     p.add_argument("--alias", default="launcher")
     p.add_argument("--out", type=Path)
@@ -97,4 +147,4 @@ if __name__ == "__main__":
     check(not output.exists(), "Choose a new destination using --out")
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
-        launcher(Path(tmp), output, args.keystore, args.alias)
+        launcher(Path(tmp), output, args)

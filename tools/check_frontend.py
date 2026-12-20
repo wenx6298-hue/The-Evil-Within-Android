@@ -32,10 +32,16 @@ def main():
                         "-classpath", jar, "-g:none", "-d", tmp, *sources], check=True)
         main_class = tmp / "com/tew1/recomp/tew1/MainActivity.class"
         check(main_class.is_file(), "Missing MainActivity")
+        manifest = (android / "AndroidManifest.xml").read_text(encoding="utf8")
+        for item in ('android:versionCode="17"', 'android:extractNativeLibs="true"', 'android:debuggable="false"'):
+            check(item in manifest, "Unexpected Android manifest: " + item)
+        flow = (android / "ImportScreen.java").read_text(encoding="utf8")
+        for label in ("首次准备 · 本机编译", "生成运行库并启动", "BUILD & PLAY", "First run · Local build"):
+            check(label in flow, "Missing local build label: " + label)
         for text in ("帧生成（实验型）", "Frame Gen (Experimental)"):
             check(text in (android / "MainActivity.java").read_text(encoding="utf8"),
                   "Missing experimental frame generation label: " + text)
-        print("PASS: Android resources, manifest, %d Java files and both FG labels" % len(sources))
+        print("PASS: Android resources, manifest, %d Java files and bilingual AOT/FG labels" % len(sources))
 
 
 if __name__ == "__main__":

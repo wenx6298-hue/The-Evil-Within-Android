@@ -55,7 +55,7 @@ def inputs(src):
 
 def stage_host(work, gen):
     g = SimpleNamespace(BUILD=work, GEN=gen, ANDROID=ROOT / "source/android/g3_r",
-                        VERSION_CODE=16, check=check,
+                        VERSION_CODE=17, check=check,
                         file_hash=lambda p: hashlib.sha256(p.read_bytes()).hexdigest(),
                         put=lambda p, data: p.write_bytes(data))
     v262.stage(g, None)

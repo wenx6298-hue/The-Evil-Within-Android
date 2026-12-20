@@ -20,21 +20,44 @@ python -I -B tools/check_frontend.py
 
 脚本在临时目录中应用 DXVK 2.6.2 对应的启动器配置，调用 aapt2 与 javac。无需手机、密钥或游戏文件。
 
-### 构建独立启动器 APK
+### 构建 dev.17 独立启动器 APK
 
-额外设置第 2 节所述的 `ANDROID_NDK_HOME`，用于编译小型 Vulkan 辅助库。无需下载 DXVK 或准备游戏。
+**玩家只需[下载发布的 APK](https://github.com/wenx6298-hue/The-Evil-Within-Android/releases/tag/v0.1.0-dev.17) 并[导入自己的 GOG 游戏](IMPORT.md)。** 下面的步骤供修改启动器和本机编译流程的开发者使用。
 
-```powershell
-python -I -B tools/build_launcher.py
-```
-
-默认输出 `build/TEW-Launcher-unsigned.apk`。若要生成可安装的包，使用自己的本地密钥库，并通过仅在当前进程可用的 `TEW1_SIGNING_PASSWORD` 提供口令。脚本要求密钥与密钥库口令相同。请勿将口令或密钥库写入源码。
+从发行页下载 `TEW-Launcher-0.1.0-dev.17-aot.apk`，放在仓库旁边。脚本先核对整个原包的 SHA-256，然后复用其中固定版本的 Android 原生工具、许可文件、编译器资源和宿主目标文件。它从源码重建应用清单、Android 资源、Java 和 DEX，使用仓库中的 GOG 文件清单和声明。无需准备 PC 游戏。重建时仍需使用发布包提供的原生依赖。
 
 ```powershell
-python -I -B tools/build_launcher.py --keystore ..\my-launcher.p12 --alias launcher --out build/my-launcher.apk
+$apk = '..\TEW-Launcher-0.1.0-dev.17-aot.apk'
+Get-FileHash $apk -Algorithm SHA256
+python -I -B tools/build_launcher.py --dev17-apk $apk
 ```
 
-使用不同密钥签名的包不能直接更新已有同名应用。不要为此删除已有数据。见[导入步骤与运行库要求](IMPORT.md)。
+- 原始签名 APK 的 SHA-256 为 `3c5fc3545a8a6a669f5e961a2610bd8409f3a4cc0b55d55a0b09788afaf4e72c`。使用自行重签的 APK 作为输入会校验失败。
+- 默认输出 `build/TEW-Launcher-unsigned.apk`。每次构建应指定新的输出路径。默认编译工具包 SHA-256 为 `5a43d29740ed115dafc219369a3f731dea797116289fbbe7aeee3780c32391ba`。
+- 可修改 [source/mobile_aot](../source/mobile_aot) 中的手机端 Python 模块。脚本在打包时对比内容，有变化时更新 `assets/compiler.zip` 及 `MobileAot.java` 的完整性校验值。工具包变化会使用独立的运行库和编译缓存目录。
+- 若要生成可安装的 APK，请使用自己的密钥库，并仅在当前进程中设置 `TEW1_SIGNING_PASSWORD`。脚本要求密钥与密钥库口令相同。请勿提交密钥或口令。使用不同签名的 APK 无法覆盖安装到本仓库发布的独立启动器上，建议使用另一台测试机。
+
+```powershell
+python -I -B tools/build_launcher.py --dev17-apk $apk --keystore ..\my-launcher.p12 --alias launcher --out build/my-launcher.apk
+```
+
+### 可选的原生工具与解码器重建
+
+设置第 2 节的 `ANDROID_NDK_HOME`。如需替换 LGPL 解码器，修改 [third_party/libbink2/src](../third_party/libbink2/src)，加上 `--rebuild-decoder`。可单独完成这一步，无需下载下面的 Python 或 Zig 工具。
+
+```powershell
+python -I -B tools/build_launcher.py --dev17-apk $apk --rebuild-decoder --out build/decoder.apk
+```
+
+脚本使用 [Android 编译参数](../third_party/libbink2/android-flags.txt) 生成 11 个独立目标文件。内容有变化时会替换压缩包内对应文件并重新计算工具包哈希。加上前面的签名选项，安装到测试机后导入自己的游戏，手机会在最终链接时使用这些目标文件。参见[解码器来源、修改和重新链接](../third_party/libbink2)。
+
+如需重新编译 `runner.c` 和 Capstone，以下命令会先联网下载并验证固定版本的 Zig、CPython 与 Capstone，再生成工具目录。运行下载脚本前请留出 40 GiB 可用空间。
+
+```powershell
+python -I -B source/mobile_aot/fetch.py
+python -I -B source/mobile_aot/compile_native.py
+python -I -B tools/build_launcher.py --dev17-apk $apk --native-dir build/mobile-aot/native --out build/native.apk
+```
 
 ### 在桌面上测试导入逻辑
 
@@ -94,8 +117,10 @@ python -I -B source/static/recomp_driver.py --phase2 tew1_exe --stop-after catal
 
 第一条脚本只读扫描，写入本地 `docs/game_manifest.json`，其中包含安装路径。第二条解析 PE 并建立控制流目录。后续可研究 `lift`、`compile` 和 `link` 阶段，最终的 `libtew1_scale.so` 仅用于链接布局实验，仍保留未解析的宿主符号。请将生成的 C、目标文件、报告、缓存和游戏数据保留在本地。
 
-## 公开范围
+## 手机端与桌面端的区别
 
-本快照不含开发机上的特定游戏代码修补步骤、生成的异常处理入口、游戏着色器缓存、完整游戏链接和签名流水线，也没有开发版安装包。不能用测试用空表或布局实验库替代实际游戏运行所需的数据。设备测试记录来自本地开发版，详见[帧生成测试](FRAME_GENERATION.md)。
+[ImportScreen.java](../source/android/g3_r/ImportScreen.java) 在本体导入完成后检查运行库。[MobileAot.java](../source/android/g3_r/MobileAot.java) 核对 EXE 和工具包，在私有目录执行 [runner.c](../source/mobile_aot/runner.c)。[mobile.py](../source/mobile_aot/mobile.py) 负责分析、翻译、编译和最终链接。585 个单元按摘要检查，最终运行库保存在用户设备。手机路径与第 4 节的桌面研究命令分开。
 
-**English summary.** The first three sections are independent of game data. Use a fresh output directory for each renderer build. The host test compiles the handwritten code against temporary fixtures. The optional static driver requires your own matching GOG executable and produces local research artifacts. Building a playable APK is outside the current public build scripts.
+仓库不包含商业游戏文件、生成的游戏源码或运行库、用户数据和发布签名材料。桌面宿主检查的空表只用于检查编译。请勿把本机生成的游戏产物提交到仓库。
+
+**English summary.** To build the launcher, supply the original signed dev.17 APK with `--dev17-apk`. Its pinned native tools, compiler bundle and host objects are required. The app, manifest and resources are rebuilt locally. Use `--rebuild-decoder` to recompile the included LGPL decoder. Modified mobile scripts or decoder objects are repacked and linked at first import on the phone. The separate desktop research driver in section 4 does not produce a playable runtime.

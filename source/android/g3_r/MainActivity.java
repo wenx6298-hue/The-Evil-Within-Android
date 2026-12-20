@@ -1580,8 +1580,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
         if (startBtn != null) {
             startBtn.setEnabled(!importing);
-            startBtn.setText(imports.hasLibrary() ? t("开始游戏", "START GAME") :
-                    t("导入本地运行库  ·  ARM64", "IMPORT LOCAL RUNTIME  ·  ARM64"));
+            startBtn.setText(imports.startText());
             startBtn.setAlpha(importing ? 0.5f : 1.0f);
         }
     }
@@ -1630,8 +1629,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     : t("DXVK 桥接诊断", "DXVK Bridge Probe"));
         }
         subLabel.setText(imports.standalone()
-                ? t("独立启动器 · 请自备 GOG 游戏目录和本地运行库",
-                    "Standalone launcher · Requires GOG files and a local runtime")
+                ? t("独立启动器 · 导入正版 GOG 目录后在本机编译",
+                    "Standalone launcher · Builds locally from your GOG files")
                 : mode == 0
                 ? t("静态重编译 · R_STATIC_LOCKED · 游戏中右缘左滑呼出控制弹窗",
                     "Static Recomp · R_STATIC_LOCKED · Swipe left from right edge in-game for overlay")
